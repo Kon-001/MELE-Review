@@ -1731,7 +1731,7 @@ function problemCard(ex, q) {
 
   const choiceBtns = q.choices.map((c, i) => h("button", { class: "choice", type: "button", "aria-pressed": "false", "data-letter": letters[i] },
     h("span", { class: "letter" }, letters[i]), h("span", { html: rich(c) })));
-  const answerTag = h("span", { class: "answer-tag hidden" }, `Answer: ${q.answer}`);
+  const answerTag = h("span", { class: "answer-tag hidden", html: "Answer: " + rich(q.answer) });
   const verdict = h("span", { class: "verdict" });
   const revealBtn = h("button", { class: "btn small", type: "button" }, "Show answer");
 
