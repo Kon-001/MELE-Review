@@ -167,6 +167,22 @@ h1, h2, h3 { text-wrap: balance; margin: 0; }
   display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .pin-btn svg { width: 16px; height: 16px; }
 .pin-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.mark-btn { margin-left: auto; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--rule); background: var(--paper);
+  display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.mark-btn svg { width: 16px; height: 16px; }
+.mark-btn[aria-pressed="true"] { border-color: #b7791f; background: #fdf3dc; color: #8a5a0b; }
+.mark-btn[aria-pressed="true"] svg { fill: currentColor; }
+.mark-btn + .pin-btn { margin-left: 0; }
+.pins-open-btn[data-n]:not([data-n="0"]) { border-color: #b7791f; background: #fdf3dc; color: #8a5a0b; }
+.pins-layer { position: fixed; inset: 0; z-index: 150; background: rgba(20,26,34,.45); display: grid; place-items: center; padding: 16px; }
+.pins-box { background: var(--paper); border-radius: 14px; width: min(520px, 100%); max-height: 80vh; display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.pins-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--rule); }
+.pins-list { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px; display: grid; gap: 6px; }
+.pins-item { display: flex; align-items: center; gap: 10px; }
+.pins-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px; border-radius: 10px; border: 1px solid var(--rule); background: var(--paper); }
+.pins-go .n { flex: none; min-width: 34px; height: 30px; padding: 0 6px; border-radius: 6px; background: var(--ink); color: #fff; display: inline-grid; place-items: center; font-weight: 600; }
+.pins-go .t { min-width: 0; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pins-empty { padding: 22px 16px; color: var(--muted); text-align: center; }
 .qtext { font-size: 17px; line-height: 1.6; max-width: 70ch; }
 .qnote { font-size: 15px; font-style: italic; color: var(--muted); border-left: 3px solid var(--grid-major); padding-left: 10px; }
 sup, sub { font-size: .72em; line-height: 0; }
@@ -771,10 +787,12 @@ const S = {
   tool: Object.assign({ kind: "pen", color: "#1b2430", penW: 44, eraserW: 400, finger: false, selMode: "rect" }, loadTool()),
   hinted: {},
   pads: [],
+  pins: new Set(),
 };
 const userKey = () => (S.user?.email || "anon").toLowerCase();
 const qKey = q => `${q.section}#${q.num}`;
 const workKey = (examId, q) => `${userKey()}|${examId}|${qKey(q)}`;
+const pinsKey = examId => `pins|${userKey()}|${examId}`;
 const metaKey = examId => `${userKey()}|${examId}|~meta`;
 
 /* ---------- screens ---------- */
@@ -1576,6 +1594,7 @@ async function openExam(id, target) {
   const prefix = `${userKey()}|${S.exam.id}|`;
   S.progress = new Map();
   for (const [k, w] of await store.getAll(prefix)) if (!k.endsWith("|~meta")) S.progress.set(k.slice(prefix.length), w);
+  S.pins = new Set(await store.get(pinsKey(S.exam.id)) || []);
   const meta = await store.get(metaKey(S.exam.id));
   S.pageIndex = Math.min(meta?.page ?? 0, S.pages.length - 1);
   S.jumpTo = null;
@@ -1614,13 +1633,62 @@ function updateExamProgress() {
   }
 }
 
+const MARK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg>';
+function pinsButton() {
+  const b = h("button", { class: "btn small pins-open-btn", type: "button", "aria-label": "Pinned questions", title: "Pinned questions", onclick: openPins,
+    html: `<span style="display:inline-flex;width:16px;height:16px">${MARK_SVG}</span><span class="pins-n"></span>` });
+  paintPinsButton(b);
+  return b;
+}
+function paintPinsButton(b) {
+  const n = S.pins.size;
+  b.dataset.n = String(n);
+  b.querySelector(".pins-n").textContent = n ? `Pinned (${n})` : "Pinned";
+}
+function savePins() {
+  store.set(pinsKey(S.exam.id), [...S.pins]);
+  document.querySelectorAll(".pins-open-btn").forEach(paintPinsButton);
+}
+function openPins() {
+  document.querySelector(".pins-layer")?.remove();
+  const ex = S.exam;
+  const close = () => layer.remove();
+  const list = h("div", { class: "pins-list" });
+  const draw = () => {
+    list.replaceChildren();
+    const items = ex.questions.filter(q => S.pins.has(qKey(q)));
+    if (!items.length) { list.append(h("div", { class: "pins-empty" }, "Nothing pinned yet. Tap Pin on a question to save it here.")); return; }
+    for (const q of items) {
+      const go1 = h("button", { class: "pins-go", type: "button", onclick: () => {
+        const qi = ex.questions.indexOf(q);
+        const pi = S.pages.findIndex(pg => pg.idx.includes(qi));
+        close();
+        if (pi >= 0) { S.pageIndex = pi; S.jumpTo = qKey(q); renderExam(); }
+      } }, h("span", { class: "n" }, String(q.num)), h("span", { class: "t" }, `${q.section} · ${plain(q.text).slice(0, 80)}`));
+      const rm = h("button", { class: "btn small", type: "button", "aria-label": `Unpin problem ${q.num}`, onclick: () => {
+        S.pins.delete(qKey(q)); savePins(); draw();
+        const mb = document.querySelector(`[data-key="${CSS.escape(qKey(q))}"] .mark-btn`);
+        if (mb) { mb.setAttribute("aria-pressed", "false"); mb.querySelector("span").textContent = "Pin"; }
+      } }, "Unpin");
+      list.append(h("div", { class: "pins-item" }, go1, rm));
+    }
+  };
+  const layer = h("div", { class: "pins-layer", role: "dialog", "aria-label": "Pinned questions" },
+    h("div", { class: "pins-box" },
+      h("div", { class: "pins-head" }, h("b", {}, "Pinned questions"), h("button", { class: "btn small", type: "button", onclick: close }, "Close")),
+      list));
+  layer.addEventListener("click", e => { if (e.target === layer) close(); });
+  draw();
+  document.body.append(layer);
+}
+
 function renderExam() {
   const ex = S.exam;
   const page = S.pages[S.pageIndex];
   setWatermark(S.backend.mode === "preview" ? "PREVIEW" : S.user.email);
   store.set(metaKey(ex.id), { page: S.pageIndex });
 
-  const header = topbar({ title: ex.title, sub: pageLabel(page, S.pageIndex), onBack: homeScreen, right: S.backend.mode !== "preview" ? [formulasButton()] : [] });
+  const header = topbar({ title: ex.title, sub: pageLabel(page, S.pageIndex), onBack: homeScreen, right: [pinsButton(), ...(S.backend.mode !== "preview" ? [formulasButton()] : [])] });
   header.append(toolButtons());
 
   const firstPageOf = name => S.pages.findIndex(p => p.section === name);
@@ -1767,8 +1835,17 @@ function problemCard(ex, q) {
   const typed = h("details", { class: "typed" }, h("summary", {}, "Type instead"), ta);
 
   const pinBtn = h("button", { class: "pin-btn", type: "button", "aria-pressed": "false", title: "Keep this question on screen while you scroll to write", "aria-label": `Lock problem ${q.num} in view`, html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 14v7"/></svg><span>Lock</span>` });
+  const markBtn = h("button", { class: "mark-btn", type: "button", "aria-pressed": String(S.pins.has(qKey(q))), title: "Pin this question so you can find it again later", "aria-label": `Pin problem ${q.num}`,
+    html: `${MARK_SVG}<span>${S.pins.has(qKey(q)) ? "Pinned" : "Pin"}</span>` });
+  markBtn.addEventListener("click", () => {
+    const on = !S.pins.has(qKey(q));
+    on ? S.pins.add(qKey(q)) : S.pins.delete(qKey(q));
+    markBtn.setAttribute("aria-pressed", String(on)); markBtn.querySelector("span").textContent = on ? "Pinned" : "Pin";
+    savePins();
+    toast(on ? `Problem ${q.num} pinned.` : `Problem ${q.num} unpinned.`);
+  });
   const stick = h("div", { class: "q-stick" },
-    h("div", { class: "problem-head" }, h("span", { class: "qnum" }, String(q.num)), h("span", { class: "qsec" }, q.section), pinBtn),
+    h("div", { class: "problem-head" }, h("span", { class: "qnum" }, String(q.num)), h("span", { class: "qsec" }, q.section), markBtn, pinBtn),
     h("div", { class: "qtext", html: rich(q.text) }),
     ...(q.notes || []).map(n => h("div", { class: "qnote", html: rich(n) })),
     h("div", { class: `choices${long ? " long" : ""}` }, ...choiceBtns),
